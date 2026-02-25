@@ -26,7 +26,7 @@ and then ask questions about it — powered by Anthropic's Claude API.
 ### 1. Clone
 \`\`\`bash
 git clone https://github.com/FaWayo/Document-Article-Summarizer-Assistant.git
-cd eit-assistant
+cd DocSummarizerAssistant
 \`\`\`
 
 ### 2. Virtual environment
