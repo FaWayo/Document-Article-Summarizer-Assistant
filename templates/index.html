@@ -1,0 +1,244 @@
+<!doctype html>
+<html lang="en">
+    <head>
+        <meta charset="UTF-8" />
+        <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+        <title>Fawayo — AI Assistant</title>
+        <link rel="stylesheet" href="/static/style.css" />
+    </head>
+    <body>
+        <div class="app">
+            <aside class="sidebar">
+                <div class="logo">👩‍🦱 Fawayo</div>
+                <p class="tagline">Ask me anything about your document</p>
+
+                <div class="section-label">Load a Source</div>
+
+                <div class="tabs">
+                    <button
+                        class="tab active"
+                        id="tab-url"
+                        onclick="switchTab('url')"
+                    >
+                        🔗 URL
+                    </button>
+                    <button class="tab" id="tab-pdf" onclick="switchTab('pdf')">
+                        📄 PDF
+                    </button>
+                </div>
+
+                <div id="url-panel">
+                    <input
+                        type="url"
+                        id="url-input"
+                        placeholder="https://example.com/article"
+                    />
+                    <button onclick="loadUrl()">Load Article</button>
+                </div>
+
+                <div id="pdf-panel" class="hidden">
+                    <input type="file" id="pdf-input" accept=".pdf" />
+                    <button onclick="loadPdf()">Load PDF</button>
+                </div>
+
+                <div id="load-status" class="status hidden"></div>
+
+                <div id="doc-info" class="doc-info hidden">
+                    <div class="doc-icon" id="doc-icon">📄</div>
+                    <div class="doc-title" id="doc-title"></div>
+                    <button class="reset-btn" onclick="resetSession()">
+                        ✕ Clear
+                    </button>
+                </div>
+            </aside>
+
+            <main class="chat-area">
+                <div class="chat-messages" id="chat-messages">
+                    <div class="welcome">
+                        <h2>👋 Hi, I'm Fawayo!</h2>
+                        <p>
+                            Load an article URL or PDF on the left, then ask me
+                            anything about it.
+                        </p>
+                    </div>
+                </div>
+
+                <div class="chat-input-area">
+                    <input
+                        type="text"
+                        id="chat-input"
+                        placeholder="Load a document first, then ask a question..."
+                        disabled
+                        onkeydown="if (event.key === 'Enter') sendMessage();"
+                    />
+                    <button id="send-btn" onclick="sendMessage()" disabled>
+                        Send
+                    </button>
+                </div>
+            </main>
+        </div>
+
+        <script>
+            let docLoaded = false;
+
+            function switchTab(tab) {
+                document
+                    .getElementById("url-panel")
+                    .classList.toggle("hidden", tab !== "url");
+                document
+                    .getElementById("pdf-panel")
+                    .classList.toggle("hidden", tab !== "pdf");
+                document
+                    .getElementById("tab-url")
+                    .classList.toggle("active", tab === "url");
+                document
+                    .getElementById("tab-pdf")
+                    .classList.toggle("active", tab === "pdf");
+            }
+
+            function setLoadStatus(msg, isError = false) {
+                const el = document.getElementById("load-status");
+                el.textContent = msg;
+                el.className = "status " + (isError ? "error" : "success");
+                el.classList.remove("hidden");
+            }
+
+            function onDocumentLoaded(data) {
+                docLoaded = true;
+                document.getElementById("chat-input").disabled = false;
+                document.getElementById("send-btn").disabled = false;
+                document.getElementById("chat-input").placeholder =
+                    "Ask a question about the document...";
+
+                const info = document.getElementById("doc-info");
+                document.getElementById("doc-title").textContent = data.title;
+                document.getElementById("doc-icon").textContent =
+                    data.type === "url" ? "🔗" : "📄";
+                info.classList.remove("hidden");
+
+                clearChat();
+                addMessage(
+                    "assistant",
+                    `✅ I've read **"${data.title}"**. Ask me anything about it!`,
+                );
+            }
+
+            async function loadUrl() {
+                const url = document.getElementById("url-input").value.trim();
+                if (!url) return setLoadStatus("Please enter a URL.", true);
+                setLoadStatus("Loading article...");
+                try {
+                    const res = await fetch("/load/url", {
+                        method: "POST",
+                        headers: { "Content-Type": "application/json" },
+                        body: JSON.stringify({ url }),
+                    });
+                    const data = await res.json();
+                    if (!res.ok) setLoadStatus(data.error, true);
+                    else {
+                        setLoadStatus(data.message);
+                        onDocumentLoaded(data);
+                    }
+                } catch (e) {
+                    setLoadStatus("Network error.", true);
+                }
+            }
+
+            async function loadPdf() {
+                const file = document.getElementById("pdf-input").files[0];
+                if (!file) return setLoadStatus("Please select a PDF.", true);
+                setLoadStatus("Reading PDF...");
+                const form = new FormData();
+                form.append("file", file);
+                try {
+                    const res = await fetch("/load/pdf", {
+                        method: "POST",
+                        body: form,
+                    });
+                    const data = await res.json();
+                    if (!res.ok) setLoadStatus(data.error, true);
+                    else {
+                        setLoadStatus(data.message);
+                        onDocumentLoaded(data);
+                    }
+                } catch (e) {
+                    setLoadStatus("Network error.", true);
+                }
+            }
+
+            async function sendMessage() {
+                const input = document.getElementById("chat-input");
+                const msg = input.value.trim();
+                if (!msg || !docLoaded) return;
+                input.value = "";
+                addMessage("user", msg);
+                const thinking = addMessage(
+                    "assistant",
+                    "⏳ Fawayo is thinking...",
+                );
+
+                try {
+                    const res = await fetch("/chat", {
+                        method: "POST",
+                        headers: { "Content-Type": "application/json" },
+                        body: JSON.stringify({ message: msg }),
+                    });
+                    const data = await res.json();
+                    thinking.remove();
+                    if (!res.ok) addMessage("error", data.error);
+                    else addMessage("assistant", data.reply);
+                } catch (e) {
+                    thinking.remove();
+                    addMessage("error", "Network error. Please try again.");
+                }
+            }
+
+            function addMessage(role, text) {
+                const messages = document.getElementById("chat-messages");
+                // Remove welcome screen on first message
+                const welcome = messages.querySelector(".welcome");
+                if (welcome) welcome.remove();
+
+                const div = document.createElement("div");
+                div.className = `message ${role}`;
+                div.innerHTML = formatText(text);
+                messages.appendChild(div);
+                messages.scrollTop = messages.scrollHeight;
+                return div;
+            }
+
+            function formatText(text) {
+                return text
+                    .replace(/\*\*(.*?)\*\*/g, "<strong>$1</strong>")
+                    .replace(/^### (.+)$/gm, "<h4>$1</h4>")
+                    .replace(/^- (.+)$/gm, "<li>$1</li>")
+                    .replace(/(<li>.*<\/li>)/gs, "<ul>$1</ul>")
+                    .replace(/\n/g, "<br>");
+            }
+
+            function clearChat() {
+                const m = document.getElementById("chat-messages");
+                m.innerHTML = "";
+            }
+
+            async function resetSession() {
+                await fetch("/reset", { method: "POST" });
+                docLoaded = false;
+                document.getElementById("chat-input").disabled = true;
+                document.getElementById("send-btn").disabled = true;
+                document.getElementById("chat-input").placeholder =
+                    "Load a document first...";
+                document.getElementById("doc-info").classList.add("hidden");
+                document.getElementById("load-status").classList.add("hidden");
+                document.getElementById("url-input").value = "";
+                document.getElementById("pdf-input").value = "";
+                clearChat();
+                document.getElementById("chat-messages").innerHTML = `
+      <div class="welcome">
+        <h2>👋 Hi, I'm Fawayo!</h2>
+        <p>Load an article URL or PDF on the left, then ask me anything about it.</p>
+      </div>`;
+            }
+        </script>
+    </body>
+</html>
