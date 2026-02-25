@@ -17,16 +17,32 @@ app = Flask(__name__)
 app.secret_key = os.getenv("FLASK_SECRET_KEY", "dev-secret-change-me")
 app.config["MAX_CONTENT_LENGTH"] = 10 * 1024 * 1024  # 10MB
 
-os.makedirs("logs", exist_ok=True)
+
 formatter = logging.Formatter(
-    "%(asctime)s | %(levelname)s | %(name)s | %(message)s", datefmt="%Y-%m-%d %H:%M:%S"
+    "%(asctime)s | %(levelname)s | %(name)s | %(message)s",
+    datefmt="%Y-%m-%d %H:%M:%S",
 )
-file_handler = RotatingFileHandler("logs/eit.log", maxBytes=5_000_000, backupCount=3)
-file_handler.setFormatter(formatter)
-stream_handler = logging.StreamHandler()
-stream_handler.setFormatter(formatter)
-logging.basicConfig(level=logging.INFO, handlers=[file_handler, stream_handler])
+
+handlers: list[logging.Handler] = [logging.StreamHandler()]  # stdout always works
+
+try:
+    log_dir = "/tmp/logs"
+    os.makedirs(log_dir, exist_ok=True)
+    file_handler = RotatingFileHandler(
+        f"{log_dir}/eit.log", maxBytes=5_000_000, backupCount=3
+    )
+    file_handler.setFormatter(formatter)
+    handlers.append(file_handler)
+except OSError:
+    # If even /tmp is unavailable, just continue with stdout only
+    pass
+
+logging.basicConfig(level=logging.INFO, handlers=handlers)
+for handler in handlers:
+    handler.setFormatter(formatter)
+
 logger = logging.getLogger(__name__)
+logger.info("Logging initialised")
 
 api_key = os.getenv("ANTHROPIC_API_KEY")
 if not api_key:
@@ -35,19 +51,16 @@ if not api_key:
 
 client = anthropic.Anthropic(api_key=api_key)
 
-# Stores { session_id: { "document": {...}, "history": [...] } }
 STORE: dict[str, dict] = {}
 
 
 def get_session_id() -> str:
-    """Get or create a unique session ID stored in the browser cookie."""
     if "sid" not in session:
         session["sid"] = str(uuid.uuid4())
     return session["sid"]
 
 
 def get_store() -> dict:
-    """Return the server-side store entry for the current session."""
     sid = get_session_id()
     if sid not in STORE:
         STORE[sid] = {"document": None, "history": []}
@@ -61,7 +74,6 @@ def index():
 
 @app.route("/load/url", methods=["POST"])
 def load_url_route():
-    """Load a URL into the session as the active document."""
     data = request.get_json()
     url = (data or {}).get("url", "").strip()
 
@@ -74,15 +86,13 @@ def load_url_route():
         doc = load_url(url)
         store = get_store()
         store["document"] = doc
-        store["history"] = []  # Reset chat history on new document
+        store["history"] = []
         logger.info(f"Session document loaded (URL): {url}")
-        return jsonify(
-            {
-                "message": f'✅ Loaded: "{doc["title"]}"',
-                "title": doc["title"],
-                "type": "url",
-            }
-        )
+        return jsonify({
+            "message": f'✅ Loaded: "{doc["title"]}"',
+            "title": doc["title"],
+            "type": "url",
+        })
     except ValueError as e:
         return jsonify({"error": str(e)}), 422
     except Exception as e:
@@ -92,7 +102,6 @@ def load_url_route():
 
 @app.route("/load/pdf", methods=["POST"])
 def load_pdf_route():
-    """Load a PDF into the session as the active document."""
     if "file" not in request.files:
         return jsonify({"error": "No file uploaded."}), 400
 
@@ -109,13 +118,11 @@ def load_pdf_route():
         store["document"] = doc
         store["history"] = []
         logger.info(f"Session document loaded (PDF): {file.filename}")
-        return jsonify(
-            {
-                "message": f'✅ Loaded: "{doc["title"]}"',
-                "title": doc["title"],
-                "type": "pdf",
-            }
-        )
+        return jsonify({
+            "message": f'✅ Loaded: "{doc["title"]}"',
+            "title": doc["title"],
+            "type": "pdf",
+        })
     except ValueError as e:
         return jsonify({"error": str(e)}), 422
     except Exception as e:
@@ -125,7 +132,6 @@ def load_pdf_route():
 
 @app.route("/chat", methods=["POST"])
 def chat_route():
-    """Answer a question about the loaded document."""
     store = get_store()
     doc = store.get("document")
 
@@ -145,7 +151,6 @@ def chat_route():
     try:
         reply = chat(client, doc, history, user_message)
 
-        # Update conversation history — keep last 20 messages (10 turns)
         history.append({"role": "user", "content": user_message})
         history.append({"role": "assistant", "content": reply})
         store["history"] = history[-20:]
@@ -164,7 +169,6 @@ def chat_route():
 
 @app.route("/reset", methods=["POST"])
 def reset():
-    """Clear the session to start fresh."""
     sid = session.get("sid")
     if sid and sid in STORE:
         del STORE[sid]
@@ -172,6 +176,8 @@ def reset():
     logger.info("Session cleared")
     return jsonify({"message": "Session cleared."})
 
+
+# ── Error handlers ─────────────────────────────────────────────────
 
 @app.errorhandler(413)
 def file_too_large(e):
@@ -192,5 +198,5 @@ def internal_error(e):
 if __name__ == "__main__":
     port = int(os.getenv("PORT", 5005))
     debug = os.getenv("FLASK_ENV") == "development"
-    logger.info(f"Fawayo Assistant starting on port {port}")
+        logger.info(f"Fawayo Assistant starting on port {port}")
     app.run(host="0.0.0.0", port=port, debug=debug)
